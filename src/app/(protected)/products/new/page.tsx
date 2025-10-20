@@ -1,9 +1,11 @@
 "use client";
+
 import Guard from "@/components/Guard";
 import Page from "@/components/Page";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { useRouter } from "next/navigation";
+import UploadImage, { type UploadValue } from "@/components/UploadImage";
 
 type CreateDTO = {
   title: string;
@@ -27,6 +29,7 @@ export default function NewProduct() {
     isDiscounted: false,
     status: "ACTIVE",
   });
+  const [upload, setUpload] = useState<UploadValue>(null); 
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
@@ -36,10 +39,15 @@ export default function NewProduct() {
     setLoading(true);
     setErr(null);
     try {
+      const body: CreateDTO = {
+        ...form,
+        image: upload?.url ?? undefined, 
+      };
+
       const res = await api<{ ok: boolean; data: { id: string } }>(
         "/admin/products",
         "POST",
-        form
+        body
       );
       router.replace(`/products/${res.data.id}`);
     } catch (e: unknown) {
@@ -64,6 +72,7 @@ export default function NewProduct() {
               required
             />
           </div>
+
           <div>
             <label className="block text-sm mb-1">Slug</label>
             <input
@@ -72,6 +81,7 @@ export default function NewProduct() {
               required
             />
           </div>
+
           <div>
             <label className="block text-sm mb-1">Price</label>
             <input
@@ -83,6 +93,7 @@ export default function NewProduct() {
               required
             />
           </div>
+
           <div>
             <label className="block text-sm mb-1">Stock</label>
             <input
@@ -93,13 +104,18 @@ export default function NewProduct() {
               }
             />
           </div>
+
+          {/* Image Upload only */}
           <div className="md:col-span-2">
-            <label className="block text-sm mb-1">Image URL</label>
-            <input
-              value={form.image ?? ""}
-              onChange={(e) => setForm({ ...form, image: e.target.value })}
+            <label className="block text-sm mb-2">Upload Image</label>
+            <UploadImage
+              value={upload}
+              onChange={setUpload}
+              label="Choose image"
+              disabled={loading}
             />
           </div>
+
           {err && (
             <div className="text-sm text-red-600 md:col-span-2">{err}</div>
           )}

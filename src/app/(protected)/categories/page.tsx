@@ -24,6 +24,8 @@ import { Toaster, toast } from "react-hot-toast";
 import type { Category } from "@/types/category";
 import { isActive } from "@/types/category";
 
+import UploadImage, { type UploadValue } from "@/components/UploadImage";
+
 /** allow absolute http/https + site-relative */
 const isValidImageUrl = (url?: string) => {
   if (!url) return false;
@@ -103,9 +105,9 @@ export default function CategoriesPage() {
   const [formData, setFormData] = useState({
     title: "",
     slug: "",
-    image: "",
     isActive: true,
   });
+  const [upload, setUpload] = useState<UploadValue>(null); // ← uploader state
 
   // RTK
   const { data, isLoading, error, isFetching } = useListCategoriesQuery();
@@ -116,10 +118,10 @@ export default function CategoriesPage() {
   const [deleteCategory, { isLoading: isDeleting }] =
     useDeleteCategoryMutation();
 
-  //  fix ESLint warning: memoize categories derived from data
+  // memoized list
   const categories = useMemo<Category[]>(() => data?.data ?? [], [data]);
 
-  // filtered list (memoized)
+  // filtered list
   const filtered = useMemo(() => {
     const q = searchQuery.toLowerCase();
     return categories.filter(
@@ -135,19 +137,21 @@ export default function CategoriesPage() {
       setFormData({
         title: category.title,
         slug: category.slug,
-        image: category.image || "",
         isActive: isActive(category),
       });
+      setUpload(category.image ? { url: category.image, publicId: "" } : null);
     } else {
       setEditingCategory(null);
-      setFormData({ title: "", slug: "", image: "", isActive: true });
+      setFormData({ title: "", slug: "", isActive: true });
+      setUpload(null);
     }
     setIsModalOpen(true);
   };
   const closeModal = () => {
     setIsModalOpen(false);
     setEditingCategory(null);
-    setFormData({ title: "", slug: "", image: "", isActive: true });
+    setFormData({ title: "", slug: "", isActive: true });
+    setUpload(null);
   };
 
   // slug from title
@@ -165,10 +169,11 @@ export default function CategoriesPage() {
   // submit (create/update)
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
     const payload = {
       title: formData.title,
       slug: formData.slug,
-      image: formData.image || undefined,
+      image: upload?.url ?? undefined, // ← শুধু uploader থেকে
       status: formData.isActive ? ("ACTIVE" as const) : ("HIDDEN" as const),
     };
 
@@ -184,7 +189,7 @@ export default function CategoriesPage() {
         toast.success("Category created");
       }
       closeModal();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (err: any) {
       toast.error(
         String(
@@ -197,14 +202,14 @@ export default function CategoriesPage() {
     }
   };
 
-  // ask confirmation, then delete
+  // delete confirm
   const requestDelete = (id: string) => setConfirmId(id);
   const confirmDelete = async () => {
     if (!confirmId) return;
     try {
       await deleteCategory(confirmId).unwrap();
       toast.success("Category deleted");
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (err: any) {
       toast.error(
         String(err?.data?.message || err?.data?.code || "Delete failed")
@@ -303,7 +308,6 @@ export default function CategoriesPage() {
                           height={400}
                           sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          // leave optimization ON; configure domains in next.config.js
                           onError={(e) => {
                             (
                               e.currentTarget as HTMLImageElement
@@ -432,31 +436,17 @@ export default function CategoriesPage() {
                   />
                 </div>
 
+                {/* ✅ Image Upload only (no manual URL field) */}
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Image URL <span className="text-gray-400">(optional)</span>
+                    Category Image
                   </label>
-                  <input
-                    type="url"
-                    value={formData.image}
-                    onChange={(e) =>
-                      setFormData((s) => ({ ...s, image: e.target.value }))
-                    }
-                    placeholder="https://example.com/image.jpg"
-                    className="w-full px-4 py-3 rounded-xl border border-emerald-200 focus:outline-none focus:ring-2 focus:ring-emerald-300 focus:border-emerald-400 transition"
+                  <UploadImage
+                    value={upload}
+                    onChange={setUpload}
+                    label="Upload image"
+                    disabled={isCreating || isUpdating}
                   />
-                  {isValidImageUrl(formData.image) && (
-                    <div className="mt-3 rounded-xl overflow-hidden border border-emerald-100">
-                      <Image
-                        src={formData.image}
-                        alt="Preview"
-                        width={800}
-                        height={400}
-                        className="w-full h-40 object-cover"
-                        // keep optimization ON; configure allowed domains in next.config.js
-                      />
-                    </div>
-                  )}
                 </div>
 
                 <div className="flex items-center gap-3 bg-emerald-50 p-4 rounded-xl border border-emerald-100">

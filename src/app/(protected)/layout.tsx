@@ -9,7 +9,7 @@ export default async function ProtectedLayout({
 }) {
    const cookieStore = await cookies();
   const token =
-    cookieStore.get("accessToken")?.value || cookieStore.get("sg_admin")?.value; // থাকলে ব্যাকআপ কুকি
+    cookieStore.get("accessToken")?.value || cookieStore.get("sg_admin")?.value; 
 
   if (!token) {
     redirect("/login");

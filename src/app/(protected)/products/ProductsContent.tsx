@@ -31,6 +31,8 @@ import type {
   Product,
 } from "@/types/product";
 
+import UploadImage, { type UploadValue } from "@/components/UploadImage";
+
 // --- helpers --------------------------------------------------------
 const n = (v: unknown, fallback = 0): number =>
   typeof v === "number" ? v : Number(v ?? fallback);
@@ -43,16 +45,22 @@ const isHttpError = (e: unknown): e is HttpError =>
 
 const isValidImageUrl = (url?: string) => {
   if (!url) return false;
+  if (url.startsWith("/")) return true;
   try {
-    const u = new URL(
-      url,
-      typeof window !== "undefined"
-        ? window.location.origin
-        : "http://localhost"
-    );
-    return (
-      u.protocol === "http:" || u.protocol === "https:" || url.startsWith("/")
-    );
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const pathname = (u.pathname || "").trim();
+    if (
+      !pathname ||
+      pathname === "/" ||
+      pathname === "/api" ||
+      pathname === "/api/v1"
+    ) {
+      return false;
+    }
+    if (u.hostname.includes("cloudinary.com")) return true;
+    const looksLikeFile = /\.[a-zA-Z0-9]{2,6}$/.test(pathname);
+    return looksLikeFile;
   } catch {
     return false;
   }
@@ -122,7 +130,7 @@ export default function ProductsContent() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
 
-  // minimal form (image optional)
+  // form state (image: UploadValue | null)
   const [form, setForm] = useState({
     title: "",
     slug: "",
@@ -130,7 +138,7 @@ export default function ProductsContent() {
     discountPrice: 0,
     stock: 0,
     categorySlug: "",
-    imageUrl: "",
+    image: null as UploadValue,
     isActive: true,
   });
 
@@ -160,7 +168,7 @@ export default function ProductsContent() {
       compareAtPrice: hasDiscount ? f.price : undefined,
       isDiscounted: hasDiscount,
       stock: f.stock,
-      image: f.imageUrl.trim() || undefined,
+      image: f.image?.url ?? undefined, // ← only from uploader
       status: f.isActive ? "ACTIVE" : "DRAFT",
       categorySlug: f.categorySlug || undefined,
       tagSlugs: [],
@@ -207,7 +215,7 @@ export default function ProductsContent() {
       discountPrice: 0,
       stock: 0,
       categorySlug: "",
-      imageUrl: "",
+      image: null,
       isActive: true,
     });
     setIsModalOpen(true);
@@ -225,7 +233,7 @@ export default function ProductsContent() {
       discountPrice: hasCompare ? priceNum : 0,
       stock: n(p.stock),
       categorySlug: p.categorySlug ?? "",
-      imageUrl: p.image ?? "",
+      image: p.image ? { url: p.image, publicId: "" } : null,
       isActive: p.status === "ACTIVE",
     });
     setIsModalOpen(true);
@@ -602,30 +610,17 @@ export default function ProductsContent() {
                   />
                 </div>
 
+                {/* Image Upload only (no manual URL field) */}
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Image URL <span className="text-gray-400">(optional)</span>
+                    Product Image
                   </label>
-                  <input
-                    type="url"
-                    value={form.imageUrl}
-                    onChange={(e) =>
-                      setForm({ ...form, imageUrl: e.target.value })
-                    }
-                    placeholder="https://example.com/image.jpg"
-                    className="w-full px-4 py-3 rounded-xl border border-emerald-200 focus:outline-none focus:ring-2 focus:ring-emerald-300 focus:border-emerald-400 transition"
+                  <UploadImage
+                    value={form.image}
+                    onChange={(next) => setForm((f) => ({ ...f, image: next }))}
+                    label="Upload image"
+                    disabled={isCreating || isUpdating}
                   />
-                  {isValidImageUrl(form.imageUrl) && (
-                    <div className="mt-3 rounded-xl overflow-hidden border border-emerald-100">
-                      <Image
-                        src={form.imageUrl}
-                        alt="Preview"
-                        width={800}
-                        height={400}
-                        className="w-full h-40 object-cover"
-                      />
-                    </div>
-                  )}
                 </div>
 
                 <div className="flex items-center gap-3 bg-emerald-50 p-4 rounded-xl border border-emerald-100">

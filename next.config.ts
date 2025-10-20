@@ -18,6 +18,10 @@ const nextConfig = {
         protocol: "http",
         hostname: "**", // Allow all HTTP domains in development
       },
+      {
+        protocol: "https",
+        hostname: "**.cloudinary.com",
+      },
     ],
     dangerouslyAllowSVG: true,
   },

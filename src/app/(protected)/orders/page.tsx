@@ -17,6 +17,7 @@ import {
   Calendar,
   Trash2,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import Image from "next/image";
 import { Toaster, toast } from "react-hot-toast";
 
@@ -39,11 +40,41 @@ const bnDate = (iso?: string) =>
       })
     : "";
 
+/** RTK Query error helpers (type-safe) */
+type RtkErrorData = { message?: string; code?: string };
+type FetchBaseQueryErrorLike = { status: number | string; data?: RtkErrorData };
+type SerializedErrorLike = { name?: string; message?: string; stack?: string };
+
+function isFetchBaseQueryError(e: unknown): e is FetchBaseQueryErrorLike {
+  return (
+    !!e && typeof e === "object" && "status" in (e as Record<string, unknown>)
+  );
+}
+function isSerializedError(e: unknown): e is SerializedErrorLike {
+  return (
+    !!e &&
+    typeof e === "object" &&
+    ("message" in (e as Record<string, unknown>) ||
+      "name" in (e as Record<string, unknown>))
+  );
+}
+function getErrMsg(e: unknown, fallback = "Operation failed") {
+  if (isFetchBaseQueryError(e)) {
+    return e.data?.message || e.data?.code || String(e.status) || fallback;
+  }
+  if (isSerializedError(e)) {
+    return e.message || e.name || fallback;
+  }
+  if (typeof (e as { message?: string })?.message === "string") {
+    return (e as { message?: string }).message as string;
+  }
+  return fallback;
+}
+
 /** Status badge config (UPPERCASE) */
 const STATUS_UI: Record<
   OrderStatus,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  { label: string; bg: string; text: string; Icon: React.ComponentType<any> }
+  { label: string; bg: string; text: string; Icon: LucideIcon }
 > = {
   PENDING: {
     label: "Pending",
@@ -116,7 +147,7 @@ function Confirm({
       ? "bg-red-600 hover:bg-red-700 focus:ring-red-500"
       : "bg-emerald-600 hover:bg-emerald-700 focus:ring-emerald-500";
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-emerald-100">
         <div className="px-6 pt-6">
           <h3 className="text-lg font-semibold text-gray-900">{title}</h3>
@@ -168,7 +199,6 @@ export default function OrdersPage() {
   const [doUpdate, { isLoading: isUpdating }] = useUpdateOrderStatusMutation();
   const [doDelete, { isLoading: isDeleting }] = useDeleteOrderMutation();
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   const items: Order[] = Array.isArray(data?.data?.items)
     ? data!.data.items
     : [];
@@ -176,7 +206,7 @@ export default function OrdersPage() {
   const total = data?.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / limit));
 
-  /** client-side search (id/name) – memoized */
+  /** client-side search */
   const filtered = useMemo(() => {
     const ql = q.trim().toLowerCase();
     if (!ql) return items;
@@ -189,7 +219,7 @@ export default function OrdersPage() {
 
   const askStatusChange = (s: OrderStatus) => {
     if (s === "DELIVERED" || s === "CANCELLED") setPendingStatus(s);
-    else doStatusChange(s);
+    else void doStatusChange(s);
   };
 
   const doStatusChange = async (s: OrderStatus) => {
@@ -198,11 +228,9 @@ export default function OrdersPage() {
       await doUpdate({ id: selected._id, body: { status: s } }).unwrap();
       toast.success(`Status updated to "${STATUS_UI[s].label}"`);
       setSelected({ ...selected, status: s });
-      // refetch list implicitly via tags; or optimistic UI already changed
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } catch (e: any) {
-      toast.error(String(e?.data?.message || e?.data?.code || "Update failed"));
-
+    } catch (e: unknown) {
+      toast.error(getErrMsg(e, "Update failed"));
+      // eslint-disable-next-line no-console
       console.error(e);
     } finally {
       setPendingStatus(null);
@@ -216,10 +244,9 @@ export default function OrdersPage() {
       toast.success("Order deleted");
       setPendingDelete(null);
       setOpenDetails(false);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } catch (e: any) {
-      toast.error(String(e?.data?.message || e?.data?.code || "Delete failed"));
-
+    } catch (e: unknown) {
+      toast.error(getErrMsg(e, "Delete failed"));
+      // eslint-disable-next-line no-console
       console.error(e);
     }
   };
@@ -244,7 +271,7 @@ export default function OrdersPage() {
       <Toaster position="top-right" />
 
       <div className="min-h-screen bg-gradient-to-br from-emerald-50 via-green-50 to-lime-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div className="max-w-7xl mx-auto px-4 xs:px-5 sm:px-6 lg:px-8 py-8">
           {/* Header */}
           <div className="mb-8">
             <h1 className="text-3xl sm:text-4xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-emerald-700 to-green-600 mb-2 flex items-center gap-3">
@@ -356,6 +383,7 @@ export default function OrdersPage() {
                             setOpenDetails(true);
                           }}
                           className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 sm:py-3 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-emerald-500 transition"
+                          title="View details"
                         >
                           <Eye className="w-5 h-5" />
                           <span className="hidden sm:inline">Details</span>
@@ -378,7 +406,7 @@ export default function OrdersPage() {
 
               {/* Pagination */}
               {totalPages > 1 && (
-                <div className="flex items-center justify-center gap-2 pt-2">
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                   <button
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
                     disabled={page === 1}
@@ -415,189 +443,211 @@ export default function OrdersPage() {
 
         {/* Details modal */}
         {openDetails && selected && (
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-            <div className="bg-white rounded-3xl shadow-2xl w-full max-w-3xl my-8 border border-emerald-100">
-              <div className="sticky top-0 bg-white border-b border-emerald-100 px-6 py-4 flex items-center justify-between rounded-t-3xl">
-                <div>
-                  <h2 className="text-xl sm:text-2xl font-bold text-gray-900">
-                    Order Details
-                  </h2>
-                  <p className="text-sm text-emerald-600 break-all">
-                    {selected._id}
-                  </p>
-                </div>
-                <button
-                  onClick={() => setOpenDetails(false)}
-                  className="p-2 hover:bg-emerald-50 rounded-xl transition"
-                >
-                  <X className="w-6 h-6 text-gray-600" />
-                </button>
-              </div>
-
-              <div className="p-6 space-y-6">
-                {/* Customer */}
-                <div className="bg-gradient-to-r from-emerald-50 to-green-50 rounded-2xl p-5 border border-emerald-100">
-                  <h3 className="font-bold text-gray-800 mb-4 flex items-center gap-2">
-                    <User className="w-5 h-5 text-emerald-600" />
-                    Customer
-                  </h3>
-                  <div className="grid gap-3 text-sm">
-                    <div className="flex justify-between gap-3">
-                      <span className="text-gray-600">Name:</span>
-                      <span className="font-semibold text-gray-800">
-                        {selected.customer.name}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span className="text-gray-600">Phone:</span>
-                      <span className="font-semibold text-gray-800">
-                        {selected.customer.phone}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span className="text-gray-600">Area:</span>
-                      <span className="font-semibold text-gray-800">
-                        {selected.customer.area}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span className="text-gray-600">Address:</span>
-                      <span className="font-semibold text-gray-800 text-right">
-                        {selected.customer.address}
-                      </span>
-                    </div>
+          <div className="fixed inset-0 z-[55]">
+            {/* backdrop */}
+            <div
+              className="absolute inset-0 bg-black/50 backdrop-blur-sm"
+              onClick={() => setOpenDetails(false)}
+              aria-label="Close"
+            />
+            {/* panel */}
+            <div className="absolute inset-x-0 bottom-0 md:inset-0 md:flex md:items-center md:justify-center p-0 md:p-6">
+              <div
+                className="
+                  bg-white md:rounded-3xl rounded-t-3xl shadow-2xl 
+                  w-full md:max-w-3xl md:my-8 border border-emerald-100
+                  md:max-h-[90vh] md:overflow-hidden
+                "
+              >
+                {/* header */}
+                <div className="sticky top-0 z-10 bg-white border-b border-emerald-100 px-4 md:px-6 py-4 flex items-center justify-between rounded-t-3xl">
+                  <div className="min-w-0">
+                    <h2 className="text-lg sm:text-xl md:text-2xl font-bold text-gray-900">
+                      Order Details
+                    </h2>
+                    <p className="text-xs sm:text-sm text-emerald-600 break-all">
+                      {selected._id}
+                    </p>
                   </div>
-                </div>
-
-                {/* Lines */}
-                <div>
-                  <h3 className="font-bold text-gray-800 mb-4 flex items-center gap-2">
-                    <Package className="w-5 h-5 text-emerald-600" />
-                    Items
-                  </h3>
-                  <div className="space-y-3">
-                    {selected.lines.map((l, idx) => (
-                      <div
-                        key={`${l.productId}-${idx}`}
-                        className="flex items-center gap-4 p-4 bg-gray-50 rounded-xl border border-gray-200"
-                      >
-                        {l.image ? (
-                          <Image
-                            src={l.image}
-                            alt={l.title}
-                            width={320}
-                            height={240}
-                            sizes="(max-width: 768px) 64px, 80px"
-                            className="w-16 h-16 rounded-lg object-cover"
-                            onError={(e) =>
-                              ((
-                                e.currentTarget as HTMLImageElement
-                              ).style.display = "none")
-                            }
-                          />
-                        ) : (
-                          <div className="w-16 h-16 rounded-lg bg-emerald-100" />
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <h4 className="font-semibold text-gray-800 line-clamp-1">
-                            {l.title}
-                          </h4>
-                          <p className="text-sm text-gray-600">
-                            ৳{l.price} × {l.qty}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className="text-lg font-bold text-emerald-600">
-                            ৳{l.price * l.qty}
-                          </p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mt-4 pt-4 border-t-2 border-emerald-200 grid grid-cols-2 gap-3 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-gray-600">Subtotal</span>
-                      <span className="font-semibold">
-                        ৳{selected.totals.subTotal}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-gray-600">Shipping</span>
-                      <span className="font-semibold">
-                        ৳{selected.totals.shipping}
-                      </span>
-                    </div>
-                    <div className="col-span-2 flex justify-between text-base">
-                      <span className="font-bold text-gray-800">
-                        Grand Total
-                      </span>
-                      <span className="text-2xl font-bold text-emerald-600">
-                        ৳{selected.totals.grandTotal}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Update Status */}
-                <div className="bg-gradient-to-r from-emerald-50 to-green-50 rounded-2xl p-5 border border-emerald-100">
-                  <h3 className="font-bold text-gray-800 mb-4 flex items-center gap-2">
-                    <AlertCircle className="w-5 h-5 text-emerald-600" />
-                    Update Status
-                  </h3>
-                  <div className="flex items-center justify-between mb-4">
-                    <span className="text-sm text-gray-600">Current:</span>
-                    <StatusBadge status={selected.status} />
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                    {(
-                      [
-                        "PENDING",
-                        "IN_PROGRESS",
-                        "IN_SHIPPING",
-                        "DELIVERED",
-                        "CANCELLED",
-                      ] as OrderStatus[]
-                    ).map((s) => {
-                      const disabled = selected.status === s || isUpdating;
-                      const base =
-                        "px-3 py-2.5 sm:px-4 sm:py-3 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2 border";
-                      const active =
-                        "bg-gray-200 text-gray-500 border-gray-200 cursor-not-allowed";
-                      const ready =
-                        "bg-white border-emerald-200 text-emerald-700 hover:bg-emerald-100";
-                      const Icon = STATUS_UI[s].Icon;
-                      return (
-                        <button
-                          key={s}
-                          onClick={() => askStatusChange(s)}
-                          disabled={disabled}
-                          className={`${base} ${disabled ? active : ready}`}
-                        >
-                          <Icon className="w-4 h-4" />
-                          <span className="hidden xs:inline">
-                            {STATUS_UI[s].label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {isUpdating && (
-                    <div className="mt-4 flex items-center justify-center gap-2 text-emerald-600">
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                      <span className="text-sm font-medium">Updating...</span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Delete order */}
-                <div className="flex items-center justify-end">
                   <button
-                    onClick={() => setPendingDelete(selected._id)}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-50 text-red-700 hover:bg-red-100 border border-red-100 font-semibold transition"
+                    onClick={() => setOpenDetails(false)}
+                    className="p-2 hover:bg-emerald-50 rounded-xl transition focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    title="Close dialog"
                   >
-                    <Trash2 className="w-4 h-4" />
-                    Delete Order
+                    <X className="w-6 h-6 text-gray-600" />
                   </button>
+                </div>
+
+                {/* content */}
+                <div className="p-4 md:p-6 space-y-6 overflow-y-auto max-h-[85vh] md:max-h-[calc(90vh-80px)] pb-[calc(env(safe-area-inset-bottom,0)+16px)]">
+                  {/* Customer */}
+                  <div className="bg-gradient-to-r from-emerald-50 to-green-50 rounded-2xl p-4 md:p-5 border border-emerald-100">
+                    <h3 className="font-bold text-gray-800 mb-4 flex items-center gap-2">
+                      <User className="w-5 h-5 text-emerald-600" />
+                      Customer
+                    </h3>
+                    <div className="grid gap-3 text-sm sm:grid-cols-2">
+                      <div className="flex justify-between gap-3">
+                        <span className="text-gray-600">Name:</span>
+                        <span className="font-semibold text-gray-800 text-right">
+                          {selected.customer.name}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-3">
+                        <span className="text-gray-600">Phone:</span>
+                        <span className="font-semibold text-gray-800 text-right">
+                          {selected.customer.phone}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-3">
+                        <span className="text-gray-600">Area:</span>
+                        <span className="font-semibold text-gray-800 text-right">
+                          {selected.customer.area}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-3 sm:col-span-2">
+                        <span className="text-gray-600">Address:</span>
+                        <span className="font-semibold text-gray-800 text-right">
+                          {selected.customer.address}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Lines */}
+                  <div>
+                    <h3 className="font-bold text-gray-800 mb-4 flex items-center gap-2">
+                      <Package className="w-5 h-5 text-emerald-600" />
+                      Items
+                    </h3>
+                    <div className="space-y-3">
+                      {selected.lines.map((l, idx) => (
+                        <div
+                          key={`${l.productId}-${idx}`}
+                          className="flex items-center gap-3 sm:gap-4 p-3 sm:p-4 bg-gray-50 rounded-xl border border-gray-200"
+                        >
+                          {l.image ? (
+                            <Image
+                              src={l.image}
+                              alt={l.title}
+                              width={320}
+                              height={240}
+                              sizes="(max-width: 640px) 64px, (max-width: 1024px) 80px, 96px"
+                              className="w-14 h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 rounded-lg object-cover"
+                              onError={(e) =>
+                                ((
+                                  e.currentTarget as HTMLImageElement
+                                ).style.display = "none")
+                              }
+                            />
+                          ) : (
+                            <div className="w-14 h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 rounded-lg bg-emerald-100" />
+                          )}
+                          <div className="flex-1 min-w-0">
+                            <h4 className="font-semibold text-gray-800 line-clamp-1">
+                              {l.title}
+                            </h4>
+                            <p className="text-sm text-gray-600">
+                              ৳{l.price} × {l.qty}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-base sm:text-lg font-bold text-emerald-600">
+                              ৳{l.price * l.qty}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-4 pt-4 border-t-2 border-emerald-200 grid grid-cols-2 gap-3 text-sm">
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Subtotal</span>
+                        <span className="font-semibold">
+                          ৳{selected.totals.subTotal}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Shipping</span>
+                        <span className="font-semibold">
+                          ৳{selected.totals.shipping}
+                        </span>
+                      </div>
+                      <div className="col-span-2 flex justify-between text-base">
+                        <span className="font-bold text-gray-800">
+                          Grand Total
+                        </span>
+                        <span className="text-xl sm:text-2xl font-bold text-emerald-600">
+                          ৳{selected.totals.grandTotal}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Update Status */}
+                  <div className="bg-gradient-to-r from-emerald-50 to-green-50 rounded-2xl p-4 md:p-5 border border-emerald-100">
+                    <h3 className="font-bold text-gray-800 mb-4 flex items-center gap-2">
+                      <AlertCircle className="w-5 h-5 text-emerald-600" />
+                      Update Status
+                    </h3>
+
+                    <div className="flex items-center justify-between mb-4">
+                      <span className="text-sm text-gray-600">Current:</span>
+                      <StatusBadge status={selected.status} />
+                    </div>
+
+                    <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-5 gap-2.5 sm:gap-3">
+                      {(
+                        [
+                          "PENDING",
+                          "IN_PROGRESS",
+                          "IN_SHIPPING",
+                          "DELIVERED",
+                          "CANCELLED",
+                        ] as OrderStatus[]
+                      ).map((s) => {
+                        const disabled = selected.status === s || isUpdating;
+                        const base =
+                          "px-3 py-2 sm:px-4 sm:py-3 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2 border focus:outline-none focus:ring-2 focus:ring-emerald-500";
+                        const active =
+                          "bg-gray-200 text-gray-500 border-gray-200 cursor-not-allowed";
+                        const ready =
+                          "bg-white border-emerald-200 text-emerald-700 hover:bg-emerald-100";
+                        const Icon = STATUS_UI[s].Icon;
+                        return (
+                          <button
+                            key={s}
+                            onClick={() => askStatusChange(s)}
+                            disabled={disabled}
+                            className={`${base} ${disabled ? active : ready}`}
+                            title={STATUS_UI[s].label}
+                          >
+                            <Icon className="w-4 h-4" />
+                            <span className="hidden md:inline">
+                              {STATUS_UI[s].label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {isUpdating && (
+                      <div className="mt-4 flex items-center justify-center gap-2 text-emerald-600">
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                        <span className="text-sm font-medium">Updating...</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Delete order */}
+                  <div className="flex items-center justify-end">
+                    <button
+                      onClick={() => setPendingDelete(selected._id)}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-50 text-red-700 hover:bg-red-100 border border-red-100 font-semibold transition focus:outline-none focus:ring-2 focus:ring-red-500"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      Delete Order
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -629,7 +679,9 @@ export default function OrdersPage() {
               tone={pendingStatus === "CANCELLED" ? "danger" : "primary"}
               loading={isUpdating}
               onCancel={() => setPendingStatus(null)}
-              onConfirm={() => pendingStatus && doStatusChange(pendingStatus)}
+              onConfirm={() =>
+                pendingStatus && void doStatusChange(pendingStatus)
+              }
             />
 
             <Confirm
@@ -640,7 +692,7 @@ export default function OrdersPage() {
               tone="danger"
               loading={isDeleting}
               onCancel={() => setPendingDelete(null)}
-              onConfirm={confirmDelete}
+              onConfirm={() => void confirmDelete()}
             />
           </div>
         )}
