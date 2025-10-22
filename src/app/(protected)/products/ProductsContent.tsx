@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Plus,
@@ -31,7 +31,8 @@ import type {
   Product,
 } from "@/types/product";
 
-import UploadImage, { type UploadValue } from "@/components/UploadImage";
+import UploadImages, { type UploadItem } from "@/components/UploadImages";
+import UploadImage, { type UploadValue } from "@/components/UploadImage"; // kept for fallback type & optional use
 
 // --- helpers --------------------------------------------------------
 const n = (v: unknown, fallback = 0): number =>
@@ -130,7 +131,7 @@ export default function ProductsContent() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
 
-  // form state (image: UploadValue | null)
+  // --- form state (ADD: images) ---
   const [form, setForm] = useState({
     title: "",
     slug: "",
@@ -138,7 +139,8 @@ export default function ProductsContent() {
     discountPrice: 0,
     stock: 0,
     categorySlug: "",
-    image: null as UploadValue,
+    image: null as UploadValue, // old single (kept for compat)
+    images: [] as UploadItem[], // ✅ NEW multi
     isActive: true,
   });
 
@@ -156,11 +158,14 @@ export default function ProductsContent() {
   const [deleteProduct, { isLoading: isDeleting }] = useDeleteProductMutation();
 
   const products: Product[] = productsData?.data?.items ?? [];
-  const categories = categoriesData?.data ?? [];
+  const categories =
+    categoriesData?.data ??
+    ([] as { _id: string; slug: string; title: string }[]);
 
-  // DTOs
+  // --- DTO builders (CHANGE) ---
   const buildCreateDTO = (f: typeof form): CreateProductDTO => {
     const hasDiscount = f.discountPrice > 0 && f.discountPrice < f.price;
+    const urls = f.images.map((i) => i.url);
     return {
       title: f.title,
       slug: f.slug,
@@ -168,7 +173,8 @@ export default function ProductsContent() {
       compareAtPrice: hasDiscount ? f.price : undefined,
       isDiscounted: hasDiscount,
       stock: f.stock,
-      image: f.image?.url ?? undefined, // ← only from uploader
+      image: urls[0] ?? f.image?.url ?? undefined, // ✅ main image fallback
+      images: urls.length ? urls : undefined, // ✅ multi
       status: f.isActive ? "ACTIVE" : "DRAFT",
       categorySlug: f.categorySlug || undefined,
       tagSlugs: [],
@@ -194,11 +200,8 @@ export default function ProductsContent() {
     try {
       await deleteProduct(confirmId).unwrap();
       toast.success("Product deleted");
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } catch (err: any) {
-      toast.error(
-        String(err?.data?.message || err?.data?.code || "Delete failed")
-      );
+    } catch (err: unknown) {
+      toast.error("Delete failed");
       console.error(err);
     } finally {
       setConfirmId(null);
@@ -216,6 +219,7 @@ export default function ProductsContent() {
       stock: 0,
       categorySlug: "",
       image: null,
+      images: [],
       isActive: true,
     });
     setIsModalOpen(true);
@@ -225,6 +229,7 @@ export default function ProductsContent() {
     const compareNum =
       p.compareAtPrice != null ? n(p.compareAtPrice) : undefined;
     const hasCompare = typeof compareNum === "number" && compareNum > priceNum;
+
     setEditingProduct(p);
     setForm({
       title: p.title,
@@ -233,7 +238,11 @@ export default function ProductsContent() {
       discountPrice: hasCompare ? priceNum : 0,
       stock: n(p.stock),
       categorySlug: p.categorySlug ?? "",
-      image: p.image ? { url: p.image, publicId: "" } : null,
+      image: p.image ? { url: p.image, publicId: "" } : null, // keep compat
+      images: (p.images ?? (p.image ? [p.image] : [])).map((u) => ({
+        url: u,
+        publicId: "",
+      })), // ✅ NEW
       isActive: p.status === "ACTIVE",
     });
     setIsModalOpen(true);
@@ -293,6 +302,9 @@ export default function ProductsContent() {
     </div>
   );
 
+  // filtered products (client-side search text if needed)
+  const shownProducts = useMemo(() => products, [products]);
+
   return (
     <>
       <Toaster position="top-right" />
@@ -330,13 +342,11 @@ export default function ProductsContent() {
                 className="px-4 py-3 rounded-xl border border-emerald-200 focus:outline-none focus:ring-2 focus:ring-emerald-300 focus:border-emerald-400 transition lg:w-64"
               >
                 <option value="">All Categories</option>
-                {categories.map(
-                  (cat: { _id: string; slug: string; title: string }) => (
-                    <option key={cat._id} value={cat.slug}>
-                      {cat.title}
-                    </option>
-                  )
-                )}
+                {categories.map((cat) => (
+                  <option key={cat._id} value={cat.slug}>
+                    {cat.title}
+                  </option>
+                ))}
               </select>
 
               {/* Add */}
@@ -364,14 +374,15 @@ export default function ProductsContent() {
                 Failed to load products. Please try again.
               </p>
             </div>
-          ) : products.length > 0 ? (
+          ) : shownProducts.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-              {products.map((p) => {
+              {shownProducts.map((p) => {
                 const pct = discountPct(
                   n(p.price),
                   p.compareAtPrice != null ? n(p.compareAtPrice) : undefined
                 );
-                const showImage = isValidImageUrl(p.image);
+                const cover = (p as any).image || (p as any).images?.[0];
+                const showImage = isValidImageUrl(cover);
                 return (
                   <div
                     key={p._id}
@@ -381,7 +392,7 @@ export default function ProductsContent() {
                     <div className="relative h-48 bg-gradient-to-br from-emerald-100 to-green-100 overflow-hidden">
                       {showImage ? (
                         <Image
-                          src={p.image as string}
+                          src={cover as string}
                           alt={p.title}
                           width={640}
                           height={480}
@@ -544,13 +555,11 @@ export default function ProductsContent() {
                     className="w-full px-4 py-3 rounded-xl border border-emerald-200 focus:outline-none focus:ring-2 focus:ring-emerald-300 focus:border-emerald-400 transition"
                   >
                     <option value="">Select Category</option>
-                    {categories.map(
-                      (cat: { _id: string; slug: string; title: string }) => (
-                        <option key={cat._id} value={cat.slug}>
-                          {cat.title}
-                        </option>
-                      )
-                    )}
+                    {categories.map((cat) => (
+                      <option key={cat._id} value={cat.slug}>
+                        {cat.title}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -610,18 +619,31 @@ export default function ProductsContent() {
                   />
                 </div>
 
-                {/* Image Upload only (no manual URL field) */}
+                {/* ✅ Multiple Images */}
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Product Image
+                    Product Images
+                  </label>
+                  <UploadImages
+                    value={form.images}
+                    onChange={(arr) => setForm((f) => ({ ...f, images: arr }))}
+                    label="Upload images"
+                    disabled={isCreating || isUpdating}
+                  />
+                </div>
+
+                {/* (Optional) keep old single uploader if you still want it visible:
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">
+                    Primary image (optional if multiple provided)
                   </label>
                   <UploadImage
                     value={form.image}
                     onChange={(next) => setForm((f) => ({ ...f, image: next }))}
-                    label="Upload image"
+                    label="Upload primary image"
                     disabled={isCreating || isUpdating}
                   />
-                </div>
+                </div> */}
 
                 <div className="flex items-center gap-3 bg-emerald-50 p-4 rounded-xl border border-emerald-100">
                   <input
